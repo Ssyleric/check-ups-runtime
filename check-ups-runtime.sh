@@ -1,6 +1,6 @@
 #!/bin/bash
 
-WEBHOOK="https://discord.com/api/webhooks/1234567890987654321/jsdkghfojahjgoaropihjgoirhjfsdighajsdfnbgkvjasznbfgousoghsoaghoasdhgjnsdfjnv;jsdfnvjfsdgnd"
+WEBHOOK="<WEBHOOK_URL>"
 LOGFILE="/var/log/ups-shutdown.log"
 STATEFILE="/tmp/ups-runtime-alert.sent"
 
