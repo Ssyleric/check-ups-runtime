@@ -1,146 +1,151 @@
-# Alerte autonomie *UPS* (NUT) avec notification Discord
+# UPS runtime alert (NUT) with Discord notification
 
-⏱️ **Objectif**  
-Surveiller l’**autonomie restante** (*battery.runtime* en secondes) d’un **UPS** exposé par **NUT** (`upsc`).  
-- Si l’autonomie **< 300 s**, envoie **une alerte Discord** (une seule fois tant que la condition persiste), logue l’événement, puis **désactive** les alertes suivantes via un **fichier d’état**.  
-- Quand l’autonomie remonte **≥ 300 s**, le fichier d’état est **réinitialisé** afin de pouvoir renvoyer une future alerte si ça rechute.
+⏱️ **Purpose**
+Monitor the **remaining runtime** (*battery.runtime*, in seconds) of a **UPS** exposed by **NUT** (`upsc`).
+- If the runtime is **below 750 s**, send **one Discord alert** (only once while the condition lasts), log the event, then **disable** the next alerts with a **state file**.
+- When the runtime goes back **to 750 s or more**, the state file is **reset**, so a new alert can be sent if the level drops again.
 
 ---
 
-## 🧩 Fonctionnement (résumé)
-1. Récupère les métriques via :  
+## 🧩 How it works (summary)
+1. Retrieve the metrics with:
    ```bash
-   upsc eaton@localhost
+   upsc apc@localhost
    ```
-   Les champs utilisés sont : `ups.status`, `battery.runtime`, `battery.charge`, `device.model`.
-2. Si `battery.runtime < 300` :  
-   - Si **aucun envoi précédent** (fichier `/tmp/ups-runtime-alert.sent` **absent**) → **envoi** d’un message **Discord** + **journalisation** dans `/var/log/ups-shutdown.log`, puis **création** du fichier d’état.  
-   - Si le fichier d’état **existe**, **aucune alerte** supplémentaire n’est envoyée (anti-spam).  
-3. Si `battery.runtime ≥ 300` :  
-   - **Suppression** du fichier d’état (reset), ce qui réautorise une alerte lors d’une future baisse.
+   Fields used: `ups.status`, `battery.runtime`, `battery.charge`, `device.model`.
+2. If `battery.runtime < 750`:
+   - If **no previous alert** was sent (file `/tmp/ups-runtime-alert.sent` **absent**) → **send** a **Discord** message, **write** to `/var/log/ups-shutdown.log`, then **create** the state file.
+   - If the state file **exists**, **no** further alert is sent (anti-spam).
+3. If `battery.runtime ≥ 750`:
+   - **Delete** the state file (reset), which allows a new alert at the next drop.
 
 ---
 
-## ✅ Prérequis
-- **NUT** (Network UPS Tools) installé et configuré (service `upsd` + `upsc` fonctionnel).
-- Un **UPS** déclaré et accessible sous le nom **`eaton@localhost`** (adapter si besoin).  
-  Test rapide :  
+## ✅ Requirements
+- **NUT** (Network UPS Tools) installed and configured (`upsd` service and working `upsc`).
+- A **UPS** declared and reachable under the name **`apc@localhost`** (APC Smart-UPS 750 on the PVE host; adapt if needed).
+  Quick test:
   ```bash
-  upsc eaton@localhost | head -n 20
+  upsc apc@localhost | head -n 20
   ```
-- Accès **HTTP sortant** vers l’URL **Discord Webhook**.
-- **`jq`** pour sérialiser le JSON. (Le script présuppose `jq` présent.)
+- **Outbound HTTP** access to the **Discord webhook** URL.
+- **`jq`** to serialize the JSON (the script assumes `jq` is present).
 
 ---
 
-## 🔧 Variables (dans le script)
-| Variable     | Par défaut                               | Description |
+## 🔧 Variables (in the script)
+| Variable | Default | Description |
 |--------------|-------------------------------------------|-------------|
-| `WEBHOOK`    | `https://discord.com/api/webhooks/...`    | URL du **Discord Webhook** (remplacer par la vôtre). |
-| `LOGFILE`    | `/var/log/ups-shutdown.log`               | Fichier **log** des alertes envoyées. |
-| `STATEFILE`  | `/tmp/ups-runtime-alert.sent`             | **Flag** pour éviter les alertes répétées tant que la condition persiste. |
+| `WEBHOOK` | `<WEBHOOK_URL>` | **Discord webhook** URL (replace with yours). |
+| `LOGFILE` | `/var/log/ups-shutdown.log` | **Log** file of the alerts sent. |
+| `STATEFILE` | `/tmp/ups-runtime-alert.sent` | **Flag** that prevents repeated alerts while the condition lasts. |
 
-> ℹ️ Le **seuil** est **fixe** à **300 secondes** dans ce script. Adaptez la ligne `if [[ "$RUNTIME" -lt 300 ]]; then` pour modifier la valeur.
+> ℹ️ The **threshold** is **fixed** at **750 seconds** in this script. Edit the line `if [[ "$RUNTIME" -lt 750 ]]; then` to change the value.
+> The UPS reports `battery.runtime.low` = 600 s (`upsc apc@localhost battery.runtime.low`). The alert is sent before this level.
 
 ---
 
 ## 📦 Installation
-1. Copier le script :  
+1. Copy the script:
    ```bash
    install -m 0755 check-ups-runtime.sh /home/scripts/check-ups-runtime.sh
    ```
-2. Éditer la variable `WEBHOOK` avec votre URL.  
-3. Créer le répertoire de log si besoin :  
+2. Edit the `WEBHOOK` variable with your URL.
+3. Create the log file if needed:
    ```bash
    touch /var/log/ups-shutdown.log
    ```
 
-> 💡 Votre organisation utilise `/home/scripts` comme dossier de référence.
+> 💡 `/home/scripts` is the reference folder for scripts.
 
 ---
 
-## ▶️ Utilisation manuelle
+## ▶️ Manual use
 ```bash
 /home/scripts/check-ups-runtime.sh
 ```
-- Si `upsc` renvoie une autonomie `< 300`, une alerte est envoyée **une seule fois** (puisque `STATEFILE` est créé).  
-- Quand l’autonomie repasse au-dessus, l’alerte est **réarmable**.
+- If `upsc` returns a runtime **below 750**, one alert is sent **only once** (because `STATEFILE` is created).
+- When the runtime goes back above the threshold, the alert is **re-armed**.
 
 ---
 
-## ⏱️ Planification (cron)
-Exemple : **toutes les minutes** (recommandé pour une alerte quasi temps réel) :  
+## ⏱️ Scheduling (cron)
+Example: **every 2 hours** (minute 2), as deployed on the PVE host:
 ```cron
-* * * * * /home/scripts/check-ups-runtime.sh
+2 */2 * * * bash /home/scripts/check-ups-runtime.sh
 ```
-- Le système de **flag** (`STATEFILE`) empêche l’**inondation d’alertes**.  
-- Redirigez vers un log si vous souhaitez historiser l’exécution :  
+- A shorter interval gives faster alerts, for example **every minute**:
+  ```cron
+  * * * * * /home/scripts/check-ups-runtime.sh
+  ```
+- The **flag** system (`STATEFILE`) prevents **alert flooding**.
+- Redirect to a log if you want to keep the execution history:
   ```cron
   * * * * * /home/scripts/check-ups-runtime.sh >> /var/log/check-ups-runtime.cron.log 2>&1
   ```
 
 ---
 
-## 🔔 Format de la notification Discord
-Message court, compatible avec la **limite 2000 caractères** :  
+## 🔔 Discord notification format
+Short message, compatible with the **2000 character limit** (the message text is in French, as in the script):
 ```
 ⏱ <hostname> — ⚠️ Autonomie critique UPS à <date>
 🔋 Batterie : <battery.charge> %
 ⏳ Autonomie : <battery.runtime> sec
 🖥️ Modèle : <device.model>
 ```
-- Envoi via `jq -n --arg content` puis `curl -H "Content-Type: application/json"`.
+- Sent with `jq -n --arg content` and then `curl -H "Content-Type: application/json"`.
 
 ---
 
-## 🧪 Vérifications & tests
-1. **NUT en place** :  
+## 🧪 Checks and tests
+1. **NUT in place**:
    ```bash
    systemctl status nut-server nut-monitor 2>/dev/null || true
-   upsc eaton@localhost | egrep 'ups.status|battery.runtime|battery.charge|device.model'
+   upsc apc@localhost | egrep 'ups.status|battery.runtime|battery.charge|device.model'
    ```
-2. **Alerte unique** :  
-   - Simulez un **runtime bas** (test réel en débranchant le secteur est **à vos risques**).  
-   - Lancez le script plusieurs fois : une **seule alerte** doit partir tant que `STATEFILE` existe.  
-3. **Reset** :  
-   - Quand `battery.runtime` remonte ≥ 300, vérifiez la **suppression** de `STATEFILE`.
+2. **Single alert**:
+   - Simulate a **low runtime** (a real test by unplugging the mains is **at your own risk**).
+   - Run the script several times: only **one alert** must be sent while `STATEFILE` exists.
+3. **Reset**:
+   - When `battery.runtime` goes back to 750 or more, check that `STATEFILE` is **deleted**.
 
-> ⚠️ Évitez de débrancher le secteur sur un système de production sans procédure d’exploitation validée.
-
----
-
-## 🧰 Dépannage
-- **Aucune sortie `upsc`** :  
-  - Vérifier la **config NUT**, le nom d’UPS (`eaton@localhost`), les droits d’accès.  
-- **Pas d’alerte Discord** :  
-  - Vérifier `WEBHOOK`, DNS/réseau sortant, et consulter `LOGFILE`.  
-- **Alerte non réarmable** :  
-  - Supprimer manuellement le flag : `rm -f /tmp/ups-runtime-alert.sent`.
+> ⚠️ Avoid unplugging the mains on a production system without a validated operating procedure.
 
 ---
 
-## 🔒 Sécurité & impacts
-- Lecture seule des métriques **NUT** (aucune action de shutdown).  
-- La **fréquence cron** et le **seuil** doivent refléter vos contraintes d’exploitation.  
-- Le log `/var/log/ups-shutdown.log` peut contenir des horodatages d’événements sensibles : gérez les accès.
+## 🧰 Troubleshooting
+- **No `upsc` output**:
+  - Check the **NUT configuration**, the UPS name (`apc@localhost`) and the access rights.
+- **No Discord alert**:
+  - Check `WEBHOOK`, DNS and outbound network, and read `LOGFILE`.
+- **Alert cannot be re-armed**:
+  - Delete the flag manually: `rm -f /tmp/ups-runtime-alert.sent`.
 
 ---
 
-## ✨ Améliorations suggérées (optionnelles)
-- Rendre le **seuil configurable** via variable d’environnement (ex. `RUNTIME_THRESHOLD`, défaut 300).  
-- Ajouter un **cooldown** chronométré (ex. ne pas renvoyer plus d’une alerte toutes les X minutes même après reset).  
-- Ajouter l’**état secteur** (`input.voltage`, `ups.load`, etc.) dans le message.  
-- Joindre le **journal** en pièce jointe (méthode `curl -F`) si vous souhaitez conserver le log côté Discord.
+## 🔒 Security and impact
+- Read-only access to the **NUT** metrics (no shutdown action).
+- The **cron frequency** and the **threshold** must match your operating constraints.
+- The log `/var/log/ups-shutdown.log` can contain timestamps of sensitive events: manage access.
 
 ---
 
-## 🗑️ Désinstallation
+## ✨ Suggested improvements (optional)
+- Make the **threshold configurable** with an environment variable (e.g. `RUNTIME_THRESHOLD`, default 750).
+- Add a timed **cooldown** (e.g. no more than one alert every X minutes, even after a reset).
+- Add the **mains state** (`input.voltage`, `ups.load`, etc.) to the message.
+- Attach the **log** (`curl -F` method) if you want to keep it on the Discord side.
+
+---
+
+## 🗑️ Uninstall
 ```bash
-crontab -e   # retirer l'entrée si ajoutée
+crontab -e # remove the entry if added
 rm -f /home/scripts/check-ups-runtime.sh /tmp/ups-runtime-alert.sent /var/log/check-ups-runtime.log
 ```
 
 ---
 
-## 📄 Licence
-Utilisation interne. Adapter selon votre politique de sécurité.
+## 📄 License
+Internal use. Adapt to your security policy.
